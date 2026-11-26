@@ -15,7 +15,7 @@ Your GitHub Pages site (`https://mmannat.github.io/mannat-portfolio/`) sends API
 | Name | Value | Notes |
 |------|--------|--------|
 | `MONGODB_URI` | *(paste from Atlas)* | Required. Do not commit to git. |
-| `ALLOWED_ORIGIN` | `https://mmannat.github.io` | Exact origin only (no path). |
+| `ALLOWED_ORIGIN` | `https://mmannat.github.io` | Exact origin only (no path). Required for the live Guest Wall. |
 | `SALT` | *(long random secret)* | Required. Used to hash visitor IPs. Never commit. |
 | `ADMIN_TOKEN` | *(long random secret)* | Required for approve/delete moderation. Never commit. |
 | `RESEND_API_KEY` | *(from Resend dashboard)* | Contact form email notifications. Never commit. |

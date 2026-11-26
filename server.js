@@ -64,7 +64,12 @@ if (!ALLOWED_ORIGIN) {
   process.exit(1);
 }
 
-app.use(helmet());
+// Public JSON API consumed by GitHub Pages — allow cross-origin reads.
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+  })
+);
 
 app.use(
   cors({
