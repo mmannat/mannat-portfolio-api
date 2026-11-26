@@ -1,5 +1,5 @@
 # mannat-portfolio-api
-REST API for portfolio: contact form + **Typing PRO** leaderboard (MongoDB).
+REST API for the portfolio: contact form, guestbook (The Guest Wall), and visit counters (MongoDB).
 
 This repo is usually cloned **next to** `mannat-portfolio` (same parent folder), not inside it. From the portfolio folder use `npm run api:start` (see that repo’s README), or `cd ../mannat-portfolio-api` then `npm start`.
 
@@ -10,10 +10,9 @@ This repo is usually cloned **next to** `mannat-portfolio` (same parent folder),
    - If the password contains `@ # : / ?` etc., [URL-encode it](https://www.mongodb.com/docs/manual/reference/connection-string/) in the URI.  
    - Keep a **database name** in the path (e.g. `...mongodb.net/portfolio?...`) so data is stored in that database.
 3. In Atlas: **Network Access** → allow your IP (or `0.0.0.0/0` for testing). **Database Access** → user must have read/write on that database.
-4. Set **`CORS_ORIGINS`** (comma-separated). For local + GitHub Pages, use:  
-   `https://mmannat.github.io,http://localhost:5173,http://127.0.0.1:5173`  
-   Any **`http://localhost:*`** or **`http://127.0.0.1:*`** origin is also allowed in code for development.
-5. Run: `npm install` then `npm start`.
+4. Set **`ALLOWED_ORIGIN`** to the exact browser origin (one value), e.g. `http://localhost:5173` locally or `https://mmannat.github.io` in production.
+5. Set **`SALT`** (random secret for hashing visitor IPs) and **`ADMIN_TOKEN`** (moderation).
+6. Run: `npm install` then `npm start`.
 
 Use your real Atlas URI from the Atlas UI (do not commit it). Shape:
 
@@ -23,7 +22,11 @@ Use your real Atlas URI from the Atlas UI (do not commit it). Shape:
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `MONGODB_URI` | yes | Atlas connection string |
-| `CORS_ORIGINS` | no | Comma-separated allowed origins (defaults include GitHub Pages + local Vite) |
+| `ALLOWED_ORIGIN` | yes | Exact allowed CORS origin (scheme + host + port) |
+| `SALT` | yes | Secret used to HMAC-hash visitor IPs |
+| `ADMIN_TOKEN` | yes* | Token for approve/delete (`x-admin-token` header). *Required for moderation. |
+| `RESEND_API_KEY` | yes* | Resend API key for contact-form email alerts |
+| `NOTIFY_EMAIL` | yes* | Inbox that receives contact notifications |
 | `PORT` | no | Defaults to `3001` locally; **Render sets `PORT` automatically** |
 | `LISTEN_HOST` | no | Defaults to `0.0.0.0` (needed for Render/Docker-style hosts) |
 
@@ -31,9 +34,9 @@ Use your real Atlas URI from the Atlas UI (do not commit it). Shape:
 
 See **[DEPLOY-RENDER.md](./DEPLOY-RENDER.md)** for step-by-step Render setup and how to point the **`mannat-portfolio`** frontend at the live API (`VITE_API_BASE`).
 
-## Typing PRO leaderboard
-- `GET /api/typing-scores?duration=30` — top 5
-- `POST /api/typing-scores` — body: `{ name, duration: 30, netWpm, grossWpm, accuracy }`
-
-Scores are stored in the **`typingscores`** collection (Mongoose model `TypingScore`).
-
+## Guestbook
+- `GET /api/guestbook` — approved entries only
+- `POST /api/guestbook` — submit doodle (starts **pending**; honeypot field `website`)
+- `GET /api/guestbook/pending` — admin list (header `x-admin-token`)
+- `POST /api/guestbook/:id/approve` — admin approve
+- `DELETE /api/guestbook/:id` — admin delete

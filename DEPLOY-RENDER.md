@@ -15,10 +15,12 @@ Your GitHub Pages site (`https://mmannat.github.io/mannat-portfolio/`) sends API
 | Name | Value | Notes |
 |------|--------|--------|
 | `MONGODB_URI` | *(paste from Atlas)* | Required. Do not commit to git. |
-| `CORS_ORIGINS` | `https://mmannat.github.io,http://localhost:5173,http://127.0.0.1:5173` | Comma-separated, **no spaces** unless trimmed in dashboard (spaces after commas are OK; server trims). |
+| `ALLOWED_ORIGIN` | `https://mmannat.github.io` | Exact origin only (no path). |
+| `SALT` | *(long random secret)* | Required. Used to hash visitor IPs. Never commit. |
+| `ADMIN_TOKEN` | *(long random secret)* | Required for approve/delete moderation. Never commit. |
+| `RESEND_API_KEY` | *(from Resend dashboard)* | Contact form email notifications. Never commit. |
+| `NOTIFY_EMAIL` | *(your inbox)* | Where contact alerts are sent. |
 | `PORT` | *(optional)* | Render sets `PORT` automatically; you usually **do not** need to set it. |
-
-If you omit `CORS_ORIGINS` on Render, the server still defaults to GitHub Pages + local Vite origins (see `server.js`).
 
 ## Create the Web Service (click-by-click)
 
@@ -32,36 +34,23 @@ If you omit `CORS_ORIGINS` on Render, the server still defaults to GitHub Pages 
    - **Runtime:** **Node**.
    - **Build Command:** `npm install`
    - **Start Command:** `npm start`
-5. Under **Environment**, click **Add Environment Variable** and add **`MONGODB_URI`** with your Atlas URI.
-6. Add **`CORS_ORIGINS`** with exactly:
-   ```text
-   https://mmannat.github.io,http://localhost:5173,http://127.0.0.1:5173
-   ```
-7. Click **Create Web Service** and wait for the first deploy to finish.
-8. Open Render’s **URL** for the service (e.g. `https://mannat-portfolio-api.onrender.com`) and test in a browser or terminal:
-   - `GET https://YOUR-SERVICE.onrender.com/api/health` → should return JSON `{ "ok": true, ... }`.
-   - `GET https://YOUR-SERVICE.onrender.com/api/typing-scores?duration=30` → should return `{ "top": [...] }` (maybe empty).
+5. Under **Environment**, add **`MONGODB_URI`**, **`ALLOWED_ORIGIN`**, **`SALT`**, and **`ADMIN_TOKEN`**.
+6. Click **Create Web Service** and wait for the first deploy to finish.
+7. Open Render’s **URL** for the service and test:
+   - `GET https://YOUR-SERVICE.onrender.com/api/health` → `{ "ok": true, ... }`.
 
 ## Connect the portfolio (GitHub Pages)
 
 1. In **`mannat-portfolio`**, set **`VITE_API_BASE`** to your Render URL **with no trailing slash**, e.g.  
    `https://mannat-portfolio-api.onrender.com`
-2. Rebuild and publish the static site (env vars are inlined at build time in Vite), for example:
-   ```bash
-   cd mannat-portfolio
-   VITE_API_BASE=https://YOUR-SERVICE.onrender.com npm run build
-   npm run deploy
-   ```
-   Or create a **local** `.env.production` (do not commit secrets; the API URL is public) containing that line and run `npm run build` then `npm run deploy`.
-
-3. On the live site, open **Interactive Lab**, confirm the leaderboard loads, run a test, and confirm the score appears after refresh.
+2. Rebuild and publish the static site (env vars are inlined at build time in Vite).
 
 ## Free tier note
 
-Render free web services **spin down** after idle time; the first request after sleep can take **30–60+ seconds**. Upgrade or use a keep-alive ping if you need instant responses.
+Render free web services **spin down** after idle time; the first request after sleep can take **30–60+ seconds**.
 
 ## Troubleshooting
 
-- **CORS errors in the browser:** Ensure `https://mmannat.github.io` is in `CORS_ORIGINS` (no path; origin has no `/mannat-portfolio` suffix).
+- **CORS errors in the browser:** Ensure `ALLOWED_ORIGIN` is exactly `https://mmannat.github.io` (no path; origin has no `/mannat-portfolio` suffix).
 - **502 / connection errors:** Check Render **Logs** and Atlas **Network Access**.
-- **Leaderboard still localhost:** Rebuild the frontend with `VITE_API_BASE` set; old `dist` on `gh-pages` will still point at localhost.
+- **Guestbook submissions rejected:** Drawings must be webp/png/jpeg base64 under 100 KB; body limit is 200 KB.
