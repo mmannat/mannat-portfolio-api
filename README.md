@@ -43,5 +43,6 @@ See **[DEPLOY-RENDER.md](./DEPLOY-RENDER.md)** for step-by-step Render setup and
 - `GET /api/guestbook/pending` — admin list (`Authorization: Bearer <session>`)
 - `GET /api/guestbook/approved` — admin list
 - `POST /api/guestbook/:id/approve` — admin approve
+- `PATCH /api/guestbook/:id` — admin edit `name` and/or `message` (API only; Bearer session required)
 - `DELETE /api/guestbook/:id` — admin delete
 
