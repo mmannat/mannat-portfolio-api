@@ -15,7 +15,10 @@ app.set("trust proxy", 1);
 
 const PORT = process.env.PORT || 3001;
 const MONGODB_URI = process.env.MONGODB_URI;
-const ALLOWED_ORIGIN = (process.env.ALLOWED_ORIGIN || "").trim();
+// Prefer ALLOWED_ORIGIN; also accept legacy CORS_ORIGINS (comma-separated).
+const ALLOWED_ORIGIN = [process.env.ALLOWED_ORIGIN, process.env.CORS_ORIGINS]
+  .filter((v) => typeof v === "string" && v.trim())
+  .join(",");
 const ADMIN_TOKEN = (process.env.ADMIN_TOKEN || "").trim();
 const SALT = (process.env.SALT || "").trim();
 const RESEND_API_KEY = (process.env.RESEND_API_KEY || "").trim();
@@ -23,27 +26,46 @@ const NOTIFY_EMAIL = (process.env.NOTIFY_EMAIL || "").trim();
 
 const resend = RESEND_API_KEY ? new Resend(RESEND_API_KEY) : null;
 
-/** Comma-separated ALLOWED_ORIGIN values. Localhost ↔ 127.0.0.1 aliases share the same port. */
+/** Normalize to scheme://host[:port] (strip quotes, paths, trailing slash). */
+function normalizeOrigin(part) {
+  const cleaned = String(part || "")
+    .trim()
+    .replace(/^['"]|['"]$/g, "");
+  if (!cleaned) return "";
+  try {
+    return new URL(cleaned).origin;
+  } catch {
+    try {
+      return new URL(`https://${cleaned}`).origin;
+    } catch {
+      return cleaned;
+    }
+  }
+}
+
+/** Comma-separated origins. Localhost ↔ 127.0.0.1 aliases share the same port. */
 function buildAllowedOrigins(raw) {
   const set = new Set();
   for (const part of String(raw || "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean)) {
-    set.add(part);
+    const origin = normalizeOrigin(part);
+    if (!origin) continue;
+    set.add(origin);
     try {
-      const u = new URL(part);
+      const u = new URL(origin);
       if (u.hostname === "localhost") {
-        const alt = new URL(part);
+        const alt = new URL(origin);
         alt.hostname = "127.0.0.1";
         set.add(alt.origin);
       } else if (u.hostname === "127.0.0.1") {
-        const alt = new URL(part);
+        const alt = new URL(origin);
         alt.hostname = "localhost";
         set.add(alt.origin);
       }
     } catch {
-      /* ignore bad entries */
+      /* ignore */
     }
   }
   return set;
@@ -59,8 +81,8 @@ if (!SALT) {
   console.error("SALT is not set.");
   process.exit(1);
 }
-if (!ALLOWED_ORIGIN) {
-  console.error("ALLOWED_ORIGIN is not set.");
+if (allowedOrigins.size === 0) {
+  console.error("ALLOWED_ORIGIN (or CORS_ORIGINS) is not set.");
   process.exit(1);
 }
 
@@ -322,7 +344,7 @@ async function migrateLegacyGuestbook() {
 // Routes
 // ------------------
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, service: "portfolio-api" });
+  res.json({ ok: true, service: "portfolio-api", corsOrigins: allowedOrigins.size });
 });
 
 const CONTACT_NAME_MAX = 80;
