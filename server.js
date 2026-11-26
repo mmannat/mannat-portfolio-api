@@ -647,6 +647,49 @@ app.post("/api/guestbook/:id/approve", adminApiLimiter, async (req, res) => {
   }
 });
 
+/** Admin: edit name / message on a pending or approved entry. */
+app.patch("/api/guestbook/:id", adminApiLimiter, async (req, res) => {
+  try {
+    if (!requireAdmin(req, res)) return;
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: "Invalid request" });
+    }
+
+    const n = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+    if (!n || n.length > 24) {
+      return res.status(400).json({ error: "Invalid request" });
+    }
+    const m = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+    if (m.length > 140) {
+      return res.status(400).json({ error: "Invalid request" });
+    }
+    if (hasBannedWords(n) || hasBannedWords(m)) {
+      return res.status(400).json({ error: "Invalid request" });
+    }
+
+    const doc = await Guestbook.findOneAndUpdate(
+      { _id: req.params.id, status: { $in: ["pending", "approved"] } },
+      { $set: { name: n, message: m } },
+      { new: true }
+    );
+    if (!doc) return res.status(404).json({ error: "Invalid request" });
+    res.json({
+      ok: true,
+      entry: {
+        _id: doc._id,
+        name: doc.name,
+        message: doc.message,
+        drawing: doc.drawing,
+        color: doc.color,
+        createdAt: doc.createdAt,
+        status: doc.status,
+      },
+    });
+  } catch {
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
 /** Admin: hard-delete an entry. */
 app.delete("/api/guestbook/:id", adminApiLimiter, async (req, res) => {
   try {
