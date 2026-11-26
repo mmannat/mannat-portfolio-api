@@ -24,7 +24,7 @@ Use your real Atlas URI from the Atlas UI (do not commit it). Shape:
 | `MONGODB_URI` | yes | Atlas connection string |
 | `ALLOWED_ORIGIN` | yes | Exact allowed CORS origin (scheme + host + port) |
 | `SALT` | yes | Secret used to HMAC-hash visitor IPs |
-| `ADMIN_TOKEN` | yes* | Token for approve/delete (`x-admin-token` header). *Required for moderation. |
+| `ADMIN_TOKEN` | yes* | Secret for Guest Wall Admin login only (`POST /api/admin/login`). Use 32+ random chars. Never in frontend/URLs. |
 | `RESEND_API_KEY` | yes* | Resend API key for contact-form email alerts |
 | `NOTIFY_EMAIL` | yes* | Inbox that receives contact notifications |
 | `PORT` | no | Defaults to `3001` locally; **Render sets `PORT` automatically** |
@@ -34,9 +34,14 @@ Use your real Atlas URI from the Atlas UI (do not commit it). Shape:
 
 See **[DEPLOY-RENDER.md](./DEPLOY-RENDER.md)** for step-by-step Render setup and how to point the **`mannat-portfolio`** frontend at the live API (`VITE_API_BASE`).
 
-## Guestbook
+## Guestbook / Admin
 - `GET /api/guestbook` — approved entries only
 - `POST /api/guestbook` — submit doodle (starts **pending**; honeypot field `website`)
-- `GET /api/guestbook/pending` — admin list (header `x-admin-token`)
+- `POST /api/admin/login` — exchange `ADMIN_TOKEN` for a short-lived Bearer session
+- `POST /api/admin/logout` — revoke that session
+- `GET /api/admin/session` — check Bearer session
+- `GET /api/guestbook/pending` — admin list (`Authorization: Bearer <session>`)
+- `GET /api/guestbook/approved` — admin list
 - `POST /api/guestbook/:id/approve` — admin approve
 - `DELETE /api/guestbook/:id` — admin delete
+

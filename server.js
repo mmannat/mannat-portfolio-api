@@ -3,6 +3,7 @@ import cors from "cors";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import mongoSanitize from "express-mongo-sanitize";
+import cookieParser from "cookie-parser";
 import mongoose from "mongoose";
 import dotenv from "dotenv";
 import crypto from "crypto";
@@ -101,10 +102,12 @@ app.use(
       if (allowedOrigins.has(origin)) return cb(null, true);
       return cb(null, false);
     },
+    credentials: true,
   })
 );
 
 app.use(express.json({ limit: "200kb" }));
+app.use(cookieParser());
 
 // Sanitize operator injection. Avoid reassigning Express 5's read-only req.query.
 app.use((req, _res, next) => {
@@ -148,15 +151,32 @@ const visitPostLimiter = rateLimit({
   message: { error: "Too many requests" },
 });
 
-const adminLimiter = rateLimit({
+/** Strict limiter for admin login attempts (failed tries only). */
+const adminLoginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many requests" },
+  skipSuccessfulRequests: true,
+});
+
+/** Authenticated admin API usage. */
+const adminApiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Too many requests" },
 });
 
 app.use(genericLimiter);
+
+if (ADMIN_TOKEN && ADMIN_TOKEN.length < 32) {
+  console.warn(
+    "ADMIN_TOKEN is shorter than 32 characters. Use a long random secret in production."
+  );
+}
 
 // ------------------
 // Mongo Schemas
@@ -229,17 +249,95 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(ha, hb);
 }
 
+const ADMIN_COOKIE = "gw_admin"; // legacy cookie name — cleared on login/logout, never trusted
+const ADMIN_SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+const cookieSecure =
+  process.env.COOKIE_SECURE === "1" ||
+  process.env.RENDER === "true" ||
+  process.env.NODE_ENV === "production";
+
+/** Active admin sessions (nonce → expiry). Logout revokes; process restart clears all. */
+const activeAdminSessions = new Map();
+
+function pruneAdminSessions(now = Date.now()) {
+  for (const [nonce, exp] of activeAdminSessions) {
+    if (exp <= now) activeAdminSessions.delete(nonce);
+  }
+}
+
+function adminSessionSecret() {
+  return `${ADMIN_TOKEN}|${SALT}|gw-admin-v1`;
+}
+
+function makeAdminSession() {
+  pruneAdminSessions();
+  const exp = Date.now() + ADMIN_SESSION_TTL_MS;
+  const nonce = crypto.randomBytes(16).toString("hex");
+  const payload = `${exp}.${nonce}`;
+  const sig = crypto.createHmac("sha256", adminSessionSecret()).update(payload).digest("hex");
+  activeAdminSessions.set(nonce, exp);
+  return `${payload}.${sig}`;
+}
+
+function verifyAdminSession(session) {
+  if (typeof session !== "string" || session.length < 40 || session.length > 200) return false;
+  const parts = session.split(".");
+  if (parts.length !== 3) return false;
+  const [expStr, nonce, sig] = parts;
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp < Date.now()) {
+    activeAdminSessions.delete(nonce);
+    return false;
+  }
+  if (!/^[a-f0-9]{32}$/i.test(nonce) || !/^[a-f0-9]{64}$/i.test(sig)) return false;
+  if (!activeAdminSessions.has(nonce)) return false;
+  const payload = `${expStr}.${nonce}`;
+  const expected = crypto.createHmac("sha256", adminSessionSecret()).update(payload).digest("hex");
+  if (!safeEqual(sig, expected)) return false;
+  return true;
+}
+
+function revokeAdminSession(session) {
+  if (typeof session !== "string") return;
+  const parts = session.split(".");
+  if (parts.length === 3 && parts[1]) activeAdminSessions.delete(parts[1]);
+}
+
+/** Bearer-only — cookies are not accepted (blocks CSRF via SameSite=None cookies). */
+function readAdminSession(req) {
+  const auth = (req.headers.authorization || "").toString();
+  if (auth.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
+  return "";
+}
+
+function clearAdminCookie(res) {
+  res.clearCookie(ADMIN_COOKIE, {
+    httpOnly: true,
+    secure: cookieSecure,
+    sameSite: cookieSecure ? "none" : "lax",
+    path: "/",
+  });
+}
+
+/** Reject browser calls from disallowed Origins; allow non-browser (no Origin). */
+function requireAllowedOrigin(req, res) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  if (allowedOrigins.has(origin)) return true;
+  res.status(403).json({ error: "Forbidden" });
+  return false;
+}
+
 function requireAdmin(req, res) {
   if (!ADMIN_TOKEN) {
     res.status(503).json({ error: "Unavailable" });
     return false;
   }
-  const token = (req.headers["x-admin-token"] || "").toString();
-  if (!safeEqual(token, ADMIN_TOKEN)) {
-    res.status(401).json({ error: "Unauthorized" });
-    return false;
-  }
-  return true;
+  if (!requireAllowedOrigin(req, res)) return false;
+  const session = readAdminSession(req);
+  if (session && verifyAdminSession(session)) return true;
+  res.status(401).json({ error: "Unauthorized" });
+  return false;
 }
 
 const BANNED = ["fuck", "shit", "bitch", "asshole", "nigger", "faggot", "cunt", "retard"];
@@ -344,7 +442,7 @@ async function migrateLegacyGuestbook() {
 // Routes
 // ------------------
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, service: "portfolio-api", corsOrigins: allowedOrigins.size });
+  res.json({ ok: true, service: "portfolio-api" });
 });
 
 const CONTACT_NAME_MAX = 80;
@@ -419,11 +517,55 @@ app.get("/api/guestbook", async (req, res) => {
   }
 });
 
+/** Admin auth: exchange ADMIN_TOKEN for a short-lived Bearer session (not ADMIN_TOKEN). */
+app.post("/api/admin/login", adminLoginLimiter, (req, res) => {
+  try {
+    if (!requireAllowedOrigin(req, res)) return;
+    if (!ADMIN_TOKEN) return res.status(503).json({ error: "Unavailable" });
+    const token = typeof req.body?.token === "string" ? req.body.token : "";
+    if (!token || token.length > 200 || !safeEqual(token, ADMIN_TOKEN)) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+    const session = makeAdminSession();
+    // Clear any legacy cookie — auth is Bearer-only to avoid cross-origin CSRF.
+    clearAdminCookie(res);
+    res.json({ ok: true, session, expiresInMs: ADMIN_SESSION_TTL_MS });
+  } catch {
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+app.post("/api/admin/logout", adminApiLimiter, (req, res) => {
+  revokeAdminSession(readAdminSession(req));
+  clearAdminCookie(res);
+  res.json({ ok: true });
+});
+
+app.get("/api/admin/session", adminApiLimiter, (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  res.json({ ok: true });
+});
+
 /** Admin: list pending entries. */
-app.get("/api/guestbook/pending", adminLimiter, async (req, res) => {
+app.get("/api/guestbook/pending", adminApiLimiter, async (req, res) => {
   try {
     if (!requireAdmin(req, res)) return;
     const entries = await Guestbook.find({ status: "pending" })
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .select("name message drawing color createdAt status")
+      .lean();
+    res.json({ entries });
+  } catch {
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+/** Admin: list approved entries (for moderation dashboard). */
+app.get("/api/guestbook/approved", adminApiLimiter, async (req, res) => {
+  try {
+    if (!requireAdmin(req, res)) return;
+    const entries = await Guestbook.find({ status: "approved" })
       .sort({ createdAt: -1 })
       .limit(200)
       .select("name message drawing color createdAt status")
@@ -487,7 +629,7 @@ app.post("/api/guestbook", postLimiter, async (req, res) => {
 });
 
 /** Admin: approve a pending entry. */
-app.post("/api/guestbook/:id/approve", adminLimiter, async (req, res) => {
+app.post("/api/guestbook/:id/approve", adminApiLimiter, async (req, res) => {
   try {
     if (!requireAdmin(req, res)) return;
     if (!mongoose.isValidObjectId(req.params.id)) {
@@ -506,7 +648,7 @@ app.post("/api/guestbook/:id/approve", adminLimiter, async (req, res) => {
 });
 
 /** Admin: hard-delete an entry. */
-app.delete("/api/guestbook/:id", adminLimiter, async (req, res) => {
+app.delete("/api/guestbook/:id", adminApiLimiter, async (req, res) => {
   try {
     if (!requireAdmin(req, res)) return;
     if (!mongoose.isValidObjectId(req.params.id)) {
